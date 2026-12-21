@@ -1,8 +1,9 @@
 theory Sorting_draft
-  imports Complex_Main "HOL-Library.Multiset"
+  imports Complex_Main "HOL-Library.Multiset" "HOL-Library.Time_Functions"
 begin
 
 hide_const (open) sorted
+hide_const (open) insort_key
 
 fun sorted :: "('a::linorder) list \<Rightarrow> bool" where
   "sorted [] = True"
@@ -785,3 +786,626 @@ next
     using ceiling_log2_div2[OF len_ge2] by (simp only:)   (* eq. 2.29 *)
   finally show ?case .
 qed
+
+
+(* Equation 2.32 *)
+lemma C_run_bound: "C_run (xs :: ('a::linorder) list) \<le> length xs - 1"
+  and C_asc_bound: "C_asc (a :: 'a) ys \<le> length ys"
+  and C_desc_bound: "C_desc (b :: 'a) zs \<le> length zs"
+  by (induction xs and a ys and b zs rule: C_run_C_asc_C_desc.induct) auto
+
+(* Final complexity bound for natural merge sort *)
+theorem C_nmsort_bound:
+  assumes "length xs = n"
+  shows "C_nmsort xs \<le> n + n * nat (ceiling (log 2 (real n)))"
+proof (cases "xs = []")
+  case True
+  then show ?thesis
+    using assms by (simp add: C_nmsort_def)
+next
+  case False
+  have n_pos: "0 < n"
+    using False assms[symmetric] by simp
+  have runs_pos: "0 < length (runs xs)"
+  proof -
+    have "length (concat (runs xs)) = length xs"
+      by (rule length_concat_runs)
+    with False show ?thesis
+      by (cases "runs xs") simp_all
+  qed
+  have len_runs: "length (runs xs) \<le> n"
+    using length_runs[of xs] assms by simp
+
+  have log_mono:
+    "nat (ceiling (log 2 (real (length (runs xs))))) \<le>
+     nat (ceiling (log 2 (real n)))"
+  proof -
+    have "log 2 (real (length (runs xs))) \<le> log 2 (real n)"
+      using runs_pos n_pos len_runs by simp
+    then have "ceiling (log 2 (real (length (runs xs)))) \<le> ceiling (log 2 (real n))"
+      by (rule ceiling_mono)
+    then show ?thesis
+      by (rule nat_mono)
+  qed
+
+  have merge_bound: "Cmerge_all (runs xs) \<le> n * nat (ceiling (log 2 (real n)))"
+  proof -
+    have "Cmerge_all (runs xs) \<le>
+          length (concat (runs xs)) * nat (ceiling (log 2 (real (length (runs xs)))))"
+      by (rule Cmerge_all_bound)
+    also have "\<dots> = n * nat (ceiling (log 2 (real (length (runs xs)))))"
+      by (simp only: length_concat_runs assms)
+    also have "\<dots> \<le> n * nat (ceiling (log 2 (real n)))"
+      using log_mono by (rule mult_left_mono) simp
+    finally show ?thesis .
+  qed
+
+  have run_bound: "C_run xs \<le> n"
+    using C_run_bound[of xs] assms by arith
+
+  have "C_nmsort xs = C_run xs + Cmerge_all (runs xs)"
+    by (simp only: C_nmsort_def)
+  also have "\<dots> \<le> n + n * nat (ceiling (log 2 (real n)))"
+    using run_bound merge_bound by linarith
+  finally show ?thesis .
+qed
+
+theorem sorting_unique:
+  "mset ys = mset xs \<Longrightarrow> sorted xs \<Longrightarrow> sorted ys \<Longrightarrow> xs = ys"
+proof (induction xs arbitrary: ys)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons x xs')
+  from Cons.prems(1) obtain y ys' where ys_eq: "ys = y # ys'"
+    by (cases ys) auto
+  have "x \<in> set (y # ys')"
+    using Cons.prems(1) ys_eq
+    by (metis list.set_intros(1) set_mset_mset)
+  then have "y \<le> x"
+    using Cons.prems(3) ys_eq by auto
+  have "y \<in> set (x # xs')"
+    using Cons.prems(1) ys_eq
+    by (metis list.set_intros(1) set_mset_mset)
+  then have "x \<le> y"
+    using Cons.prems(2) by auto
+  have xy: "x = y"
+    using \<open>x \<le> y\<close> \<open>y \<le> x\<close> by (rule antisym)
+  have "mset ys' = mset xs'"
+    using Cons.prems(1) ys_eq xy by simp
+  then have "xs' = ys'"
+    using Cons.IH Cons.prems(2,3) ys_eq by simp
+  with xy ys_eq show ?case by simp
+qed
+
+corollary "nmsort xs = isort xs"
+  by (rule sorting_unique) (simp_all add: mset_nmsort sorted_nmsort mset_isort)
+
+locale Stable_Sorting =
+  fixes sort_key :: "('a \<Rightarrow> 'k::linorder) \<Rightarrow> 'a list \<Rightarrow> 'a list"
+  assumes mset_sort_key:   "mset (sort_key f xs) = mset xs"
+  assumes sorted_sort_key: "sorted (map f (sort_key f xs))"
+  assumes stable_sort_key:
+    "filter (\<lambda>y. f y = k) (sort_key f xs) = filter (\<lambda>y. f y = k) xs"
+
+theorem stable_sorting_unique:
+  fixes f :: "'a \<Rightarrow> 'k::linorder"
+  assumes "sorted (map f xs)"
+      and "sorted (map f ys)"
+      and "\<forall>k. filter (\<lambda>y. f y = k) xs = filter (\<lambda>y. f y = k) ys"
+    shows "xs = ys"
+  using assms
+proof (induction xs arbitrary: ys)
+  case Nil
+  have filt: "\<forall>k. filter (\<lambda>z. f z = k) [] = filter (\<lambda>z. f z = k) ys"
+    using Nil.prems(3) .
+  show ?case
+  proof (cases ys)
+    case Nil
+    then show ?thesis by simp
+  next
+    case (Cons y ys')
+    then have "filter (\<lambda>z. f z = f y) [] = filter (\<lambda>z. f z = f y) (y # ys')"
+      using filt by blast
+    then show ?thesis by simp
+  qed
+next
+  case (Cons x xs')
+  obtain y ys' where ys_eq: "ys = y # ys'"
+  proof (cases ys)
+    case Nil
+    then have "filter (\<lambda>z. f z = f x) (x # xs') = filter (\<lambda>z. f z = f x) []"
+      using Cons.prems(3) by blast
+    then show ?thesis by simp
+  next
+    case (Cons y ys')
+    then show ?thesis using that by blast
+  qed
+
+  have fx_filt:
+    "filter (\<lambda>z. f z = f x) (x # xs') = filter (\<lambda>z. f z = f x) (y # ys')"
+    using Cons.prems(3) ys_eq by blast
+  have "x \<in> set (filter (\<lambda>z. f z = f x) (x # xs'))" by simp
+  then have "x \<in> set (filter (\<lambda>z. f z = f x) (y # ys'))"
+    by (simp only: fx_filt)
+  then have "f y \<le> f x"
+    using Cons.prems(2) ys_eq by (auto split: if_splits)
+
+  have fy_filt:
+    "filter (\<lambda>z. f z = f y) (x # xs') = filter (\<lambda>z. f z = f y) (y # ys')"
+    using Cons.prems(3) ys_eq by blast
+  have "y \<in> set (filter (\<lambda>z. f z = f y) (y # ys'))" by simp
+  then have "y \<in> set (filter (\<lambda>z. f z = f y) (x # xs'))"
+    by (simp only: fy_filt[symmetric])
+  then have "f x \<le> f y"
+    using Cons.prems(1) by  (auto split: if_splits)
+
+  have fxy: "f x = f y"
+    using \<open>f x \<le> f y\<close> \<open>f y \<le> f x\<close> by (rule antisym)
+  have xy: "x = y"
+    using fx_filt fxy by simp
+
+  have tail_filt: "\<forall>k. filter (\<lambda>z. f z = k) xs' = filter (\<lambda>z. f z = k) ys'"
+  proof
+    fix k
+    have "filter (\<lambda>z. f z = k) (x # xs') = filter (\<lambda>z. f z = k) (y # ys')"
+      using Cons.prems(3) ys_eq by blast
+    then show "filter (\<lambda>z. f z = k) xs' = filter (\<lambda>z. f z = k) ys'"
+      using fxy by (cases "f x = k") simp_all
+  qed
+
+  have "sorted (map f xs')" and "sorted (map f ys')"
+    using Cons.prems(1,2) ys_eq by simp_all
+  then have "xs' = ys'"
+    using Cons.IH tail_filt by blast
+  with xy ys_eq show ?case by simp
+qed
+
+fun insort1_key :: "('a \<Rightarrow> 'k :: linorder) \<Rightarrow> 'a \<Rightarrow> 'a list \<Rightarrow> 'a list" where
+"insort1_key _ x [] = [x]" |
+"insort1_key f x (y # ys) = (if f x \<le> f y then x # y # ys else y # insort1_key f x ys)"
+
+fun insort_key :: "('a \<Rightarrow> 'k::linorder) \<Rightarrow> 'a list \<Rightarrow> 'a list" where
+"insort_key _ [] = [] "|
+"insort_key f (x # xs) = insort1_key f x (insort_key f xs)"
+
+lemma mset_insort1_key [simp]:
+  "mset (insort1_key f x xs) = {#x#} + mset xs"
+  by (induction xs) auto
+
+lemma mset_insort_key: "mset (insort_key f xs) = mset xs"
+  by (induction f xs rule: insort_key.induct) auto
+
+lemma set_insort1_key [simp]:
+  "set (insort1_key f x xs) = insert x (set xs)"
+  by (induction xs) auto
+
+lemma sorted_insort1_key [simp]:
+  "sorted (map f (insort1_key f x xs)) = sorted (map f xs)"
+  by (induction xs) (auto intro: order_trans)
+
+(* Equation 2.35 *)
+lemma sorted_insort_key :
+  "sorted (map f (insort_key f xs))"
+  by (induction xs) auto
+
+  (* Equation 2.36 *)
+lemma insort1_key_Cons:
+  "(\<forall>x \<in> set xs. f a \<le> f x) \<Longrightarrow> insort1_key f a xs = a # xs"
+  by (cases xs) auto
+
+(* Equation 2.37 *)
+lemma filter_insort1_key_neg:
+  "\<not> P x \<Longrightarrow> filter P (insort1_key f x xs) = filter P xs"
+  by (induction xs) auto
+
+(* Equation 2.38 *)
+lemma filter_insort1_key_pos:
+  "sorted (map f xs) \<Longrightarrow> P x \<Longrightarrow>
+   filter P (insort1_key f x xs) = insort1_key f x (filter P xs)"
+proof (induction xs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons y ys)
+  show ?case
+  proof (cases "f x \<le> f y")
+    case True
+    have all_le: "\<forall>z \<in> set (filter P (y # ys)). f x \<le> f z"
+      using True Cons.prems(1) by (auto intro: order_trans[OF True])
+    have "filter P (insort1_key f x (y # ys)) = x # filter P (y # ys)"
+      using True Cons.prems(2) by simp
+    also have "\<dots> = insort1_key f x (filter P (y # ys))"
+      using all_le by (simp only: insort1_key_Cons)
+    finally show ?thesis .
+  next
+    case False
+    then show ?thesis
+      using Cons.IH Cons.prems by auto
+  qed
+qed
+
+theorem stable_insort_key:
+  "filter (\<lambda>y. f y = k) (insort_key f xs) = filter (\<lambda>y. f y = k) xs"
+proof (induction xs)
+  case Nil
+  show ?case by simp
+next
+  case (Cons x xs)
+  show ?case
+  proof (cases "f x = k")
+    case False
+    have "filter (\<lambda>y. f y = k) (insort1_key f x (insort_key f xs)) =
+          filter (\<lambda>y. f y = k) (insort_key f xs)"
+      using False by (rule filter_insort1_key_neg)
+    also have "\<dots> = filter (\<lambda>y. f y = k) xs"
+      by (rule Cons.IH)
+    also have "\<dots> = filter (\<lambda>y. f y = k) (x # xs)"
+      using False by simp
+    finally show ?thesis by simp
+  next
+    case True
+    have "filter (\<lambda>y. f y = k) (insort1_key f x (insort_key f xs)) =
+          insort1_key f x (filter (\<lambda>y. f y = k) (insort_key f xs))"
+      using sorted_insort_key True by (rule filter_insort1_key_pos)
+    also have "\<dots> = insort1_key f x (filter (\<lambda>y. f y = k) xs)"
+      by (simp only: Cons.IH)
+    also have "\<dots> = x # filter (\<lambda>y. f y = k) xs"
+      using True by (intro insort1_key_Cons) auto
+    also have "\<dots> = filter (\<lambda>y. f y = k) (x # xs)"
+      using True by simp
+    finally show ?thesis by simp
+  qed
+qed
+
+interpretation Stable_ISort: Stable_Sorting insort_key
+  by unfold_locales (auto simp: mset_insort_key sorted_insort_key stable_insort_key)
+
+lemma T_insort1_best:
+  "(\<forall>y \<in> set ys. x \<le> y) \<Longrightarrow> T_insort1 x ys = 1"
+  by (induction ys) auto
+
+lemma T_insort1_worst:
+  "(\<forall>y \<in> set ys. y < x) \<Longrightarrow> T_insort1 x ys = length ys + 1"
+  by (induction ys) auto
+
+lemma set_isort [simp]:
+  "set (isort xs) = set xs"
+  by (metis mset_isort set_mset_mset)
+(* Ex 1*)
+lemma T_insort_sorted:
+  "sorted xs \<Longrightarrow> T_insort xs = 2 * length xs + 1"
+  by (induction xs) (auto simp: T_insort1_best)
+lemma T_insort_rev:
+  "T_insort (rev [0..<n]) = (n + 1) * (n + 2) div 2"
+proof(induction n)
+  case 0
+  then show ?case by simp
+next
+  case (Suc n)
+  have all_less: "\<forall>y \<in> set (isort (rev [0..<n])). y < n"
+    by fastforce
+
+  have num_eq:
+    "(n + 1) * (n + 2) +2 * (n + 2) = (Suc n + 1) * (Suc n + 2)"
+    by (simp add: algebra_simps)
+
+  have "T_insort (rev [0..<Suc n]) = T_insort (n # rev [0..<n])"
+    by auto
+  also have "\<dots> = T_insort (rev [0..<n]) + T_insort1 n (isort (rev [0..<n])) + 1"
+    by simp
+  also have "\<dots> = (n + 1) * (n + 2) div 2 + (n + 1) + 1"
+    using Suc.IH T_insort1_worst[OF all_less] by simp
+  also have "\<dots> = ((n + 1) * (n + 2) + 2 * (n + 2)) div 2"
+    by simp
+  also have "\<dots> = (Suc n + 1) * (Suc n + 2) div 2"
+    by (simp only: num_eq)
+  finally show ?case .
+qed
+
+(* Ex 2 *)
+
+fun quicksort2_aux :: "('a::linorder) list \<Rightarrow> 'a list \<Rightarrow> 'a list" where
+"quicksort2_aux [] ys = ys"
+| "quicksort2_aux (x # xs) ys =
+     quicksort2_aux (filter (\<lambda>y. y < x) xs)
+       (x # quicksort2_aux (filter (\<lambda>y. x \<le> y) xs) ys)"
+
+definition quicksort2 :: "('a::linorder) list \<Rightarrow> 'a list" where
+"quicksort2 xs = quicksort2_aux xs [] "
+
+lemma qsort2_aux_eq_qsort : "quicksort2_aux xs ys = quicksort xs @ ys"
+proof(induction xs ys rule: quicksort2_aux.induct)
+  case (1 ys)
+  then show ?case by simp
+next
+  case(2 x xs ys)
+  then show ?case by simp
+qed
+
+
+lemma qsort2_eq_qsort:
+  "quicksort2 xs = quicksort xs"
+  by (simp add: quicksort2_def qsort2_aux_eq_qsort)
+
+(* Ex 3 *)
+fun partition3 :: "'a::linorder \<Rightarrow> 'a list \<Rightarrow> 'a list \<times> 'a list \<times> 'a list" where
+  "partition3 x xs = (filter (\<lambda>y. y < x) xs, filter (\<lambda>y. y = x) xs, filter (\<lambda>y. y > x) xs)"
+
+fun quicksort3 :: "'a::linorder list \<Rightarrow> 'a list" where
+  "quicksort3 [] = []"
+| "quicksort3 (x # xs) =
+     (let (ls, es, gs) = partition3 x xs
+      in quicksort3 ls @ x # es @ quicksort3 gs)"
+
+lemma mset_partition3:
+  "partition3 x xs = (ls, es, gs) \<Longrightarrow> mset ls + mset es + mset gs = mset xs"
+proof (induction xs arbitrary: ls es gs )
+  case Nil
+  then show ?case by simp
+next
+  case (Cons a xs)
+  then show ?case by (auto dest: less_asym)
+qed
+
+(* 1st half *)
+lemma mset_quicksort3: "mset (quicksort3 xs) = mset xs"
+proof(induction xs rule: quicksort3.induct)
+  case 1
+  then show ?case by simp
+next
+  case (2 x xs)
+  obtain ls es gs where part: "partition3 x xs = (ls, es, gs)"
+    by (metis prod_cases3)
+  have ih_ls: "mset (quicksort3 ls) = mset ls"
+    using "2.IH"(1)[OF part[symmetric] refl refl] .
+  have ih_gs: "mset (quicksort3 gs) = mset gs"
+    using "2.IH"(2)[OF part[symmetric] refl refl] .
+  show ?case using part ih_ls ih_gs mset_partition3[OF part]
+    by (simp add: add.assoc)
+qed
+
+lemma set_quicksort3 [simp]:
+  "set (quicksort3 xs) = set xs"
+  by (metis mset_quicksort3 set_mset_mset)
+
+lemma sorted_filter_eq [simp]:
+  "sorted (filter (\<lambda>y. y = x) xs)"
+  by (induction xs) auto
+
+lemma sorted_Cons:
+  "sorted (x # xs) \<longleftrightarrow> sorted xs \<and> (\<forall>y\<in>set xs. x \<le> y)"
+  by (induction xs arbitrary: x; auto; blast intro: order_trans)
+
+
+
+(* 2nd half *)
+lemma sorted_quicksort3: "sorted (quicksort3 xs)"
+proof(induction xs rule: quicksort3.induct)
+  case 1
+  then show ?case by simp
+next
+  case (2 x xs)
+  obtain ls es gs where part: "partition3 x xs = (ls, es, gs)"
+    by (metis prod_cases3)
+  have ih_ls: "sorted (quicksort3 ls)"
+    using "2.IH"(1)[OF part[symmetric] refl refl] .
+  have ih_gs: "sorted (quicksort3 gs)"
+    using "2.IH"(2)[OF part[symmetric] refl refl] .
+  show ?case
+    using part ih_ls ih_gs
+    by (auto simp: my_sorted_append)
+qed
+
+(* Ex 4 *)
+
+fun T_quicksort :: "'a::linorder list \<Rightarrow> nat" where
+  "T_quicksort [] = 1"
+| "T_quicksort (x # xs) =
+     T_quicksort (filter (\<lambda>y. y < x) xs) +
+     T_quicksort (filter (\<lambda>y. y \<ge> x) xs) +
+     2 * T_filter (\<lambda>_. 1) xs + 1"
+
+lemma T_filter_1 [simp]:
+  "T_filter (\<lambda>_. 1) xs = 2 * length xs + 1"
+  by (induction xs) (auto simp: T_filter_simps)
+
+(* Use this to show the type that Isabelle infer *)
+(* This is really useful to debug some lemmas which error caused by wrong infer type" *)
+declare [[show_sorts]]
+(* All 3 options cannot compiled due to wrong type infer by Isabelle *)
+
+(* Option 1
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. x  \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (simp add: filter_empty_conv not_less)
+*)
+(* Option 2
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. x \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs) (auto dest: leD)
+*)
+
+(* Option 3
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. x \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs; auto; order)
+*)
+
+(* All 3 options work because of the explicit type declaration *)
+
+(* Option 1 — now works immediately *)
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. (x::'a::linorder) \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (simp add: filter_empty_conv not_less)
+
+(* Option 2 — works on both 'a::order and 'a::linorder
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. (x::'a::order) \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs) (auto dest: leD)
+*)
+(* Option 3 — works on both 'a::order and 'a::linorder
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. (x::'a::order) \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs; auto; order)
+*)
+lemma filter_ge_all:
+  "(\<forall>y\<in>set xs. x \<le> y) \<Longrightarrow> filter (\<lambda>y. y \<ge> x) xs = xs"
+  by (induction xs) auto
+
+lemma T_filter_const:
+  "T_filter (\<lambda>_. (c::nat)) xs = (c + 1) * length xs + 1"
+  by (induction xs) (simp_all add: T_filter_simps algebra_simps)
+
+(*
+  Derivation of a = 2, b = 2, c = 1 for T_quicksort on sorted lists
+  ------------------------------------------------------------------
+  Let f(n) = T_quicksort xs for a sorted list xs of length n.
+
+  1. Closed form of T_filter:
+       T_filter (\<lambda>_. 1) xs = 2 * n + 1
+
+  2. Recurrence on a sorted list (x # xs) with |xs| = n:
+     Since x \<le> y for every y \<in> set xs:
+       - filter (\<lambda>y. y < x) xs = []   (costs T_quicksort [] = 1)
+       - filter (\<lambda>y. y \<ge> x) xs = xs  (costs f(n))
+     Plugging into T_quicksort:
+       f(0)     = 1
+       f(n + 1) = 1 + f(n) + 2 * (2 * n + 1) + 1
+                = f(n) + 4 * n + 4
+
+  3. Solve f(n) = a * n^2 + b * n + c via finite differences:
+       f(n + 1) - f(n) = a * (2 * n + 1) + b
+                       = (2 * a) * n + (a + b)
+     Matching coefficients with 4 * n + 4:
+       2 * a = 4   ==>   a = 2
+       a + b = 4   ==>   b = 2
+     From the base case f(0) = 1:
+       c = 1
+
+  4. Sanity check on small lengths:
+       n = 0: f(0) = 1             = 2*0^2 + 2*0 + 1
+       n = 1: f(1) = 1 + 4  = 5    = 2*1^2 + 2*1 + 1
+       n = 2: f(2) = 5 + 8  = 13   = 2*2^2 + 2*2 + 1
+       n = 3: f(3) = 13 + 12 = 25  = 2*3^2 + 2*3 + 1
+
+  Result: T_quicksort xs = 2 * (length xs)\<^sup>2 + 2 * length xs + 1
+*)
+declare[[show_sorts=false]]
+(* Part 1: Exact quadratic time on sorted lists *)
+lemma T_quicksort_sorted:
+  "sorted xs \<Longrightarrow> T_quicksort xs = 2 * (length xs)\<^sup>2 + 2 * length xs + 1"
+proof(induction xs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons a xs)
+
+  from Cons.prems have s_xs: "sorted xs" and le_all: "\<forall>y\<in>set xs. a \<le> y"
+    by (simp_all add: sorted_Cons)
+
+  let ?n = "length xs"
+  have "T_quicksort (a # xs) =
+        T_quicksort (filter (\<lambda>y. y < a) xs) +
+        T_quicksort (filter (\<lambda>y. y \<ge> a) xs) +
+        2 * T_filter (\<lambda>_. 1) xs + 1"
+    by simp
+  also have "\<dots> = 1 + T_quicksort xs + 2 * (2 * ?n + 1) + 1"
+    using le_all
+    by (simp add: filter_less_empty filter_ge_all T_filter_const)
+  also have "\<dots> = 1 + 2 * ?n\<^sup>2 + 2 * ?n + 1 + 4 * ?n + 2 + 1"
+    using Cons.IH[OF s_xs] by simp
+  also have "\<dots> = 2 * (?n + 1)\<^sup>2 + 2 * (?n + 1) + 1"
+    by (simp add: power2_eq_square algebra_simps)
+  finally show ?case by simp
+qed
+
+(* Part 2: Same quadratic expression is a worst-case upper bound for ALL lists *)
+lemma length_partition:
+  "length (filter (\<lambda>y. y < (x::'a::linorder)) xs) +
+   length (filter (\<lambda> y. y \<ge> x) xs) = length xs"
+  by (induction xs) (auto simp: not_less)
+
+lemma T_quicksort_ub:
+  "T_quicksort xs \<le> 2 * (length xs)\<^sup>2 + 2 * length xs + 1"
+proof(induction xs rule: T_quicksort.induct)
+  case 1
+  then show ?case by auto
+next
+  case (2 x xs)
+    let ?ls = "filter (\<lambda>y. y < x) xs"
+  let ?rs = "filter (\<lambda>y. y \<ge> x) xs"
+  let ?l  = "length ?ls"
+  let ?r  = "length ?rs"
+  let ?n  = "length xs"
+
+
+  have len: "?l + ?r = ?n"
+    by (rule length_partition)
+
+  have sq_split: "?l\<^sup>2 + ?r\<^sup>2 \<le> ?n\<^sup>2"
+    by (simp add: len[symmetric] power2_sum)
+
+  have sq_suc: "(?n + 1)\<^sup>2 = ?n\<^sup>2 + 2 * ?n + 1"
+    using power2_sum[of ?n 1] by simp
+
+  have "T_quicksort (x # xs) =
+        T_quicksort ?ls + T_quicksort ?rs + 2 * (2 * ?n + 1) + 1"
+    by (simp add: T_filter_const)
+  also have "\<dots> \<le> (2 * ?l\<^sup>2 + 2 * ?l + 1) + (2 * ?r\<^sup>2 + 2 * ?r + 1)
+                 + 2 * (2 * ?n + 1) + 1"
+    using "2.IH" by linarith
+  also have "\<dots> = 2 * (?l\<^sup>2 + ?r\<^sup>2) + 2 * (?l + ?r) + 4 * ?n + 5"
+    by (simp add: algebra_simps)
+  also have "\<dots> \<le> 2 * ?n\<^sup>2 + 2 * ?n + 4 * ?n + 5"
+    using len sq_split by simp
+  also have "\<dots> = 2 * (?n + 1)\<^sup>2 + 2 * (?n + 1) + 1"
+    by (simp add: power2_eq_square algebra_simps)
+  finally show ?case by simp
+qed
+
+(* Ex 2.5 *)
+
+fun halve :: "'a list \<Rightarrow> 'a list \<times> 'a list \<Rightarrow> 'a list \<times> 'a list" where
+  "halve [] (ys, zs) = (ys, zs)"
+| "halve [x] (ys, zs) = (x # ys, zs)"
+| "halve (x # y # xs) (ys, zs) = halve xs (x # ys, y # zs)"
+
+value "halve [2, 3, 4::nat] ([0], [1])"
+(* Output: "([4, 2, 0], [3, 1])" *)
+
+lemma halve_length:
+  "halve xs p = (ys1, ys2) \<Longrightarrow>
+   length ys1 \<le> length xs + length (fst p) \<and>
+   length ys2 \<le> length xs + length (snd p)"
+  by (induction xs p rule: halve.induct) auto
+
+lemma mset_halve:
+  "halve xs p = (ys1, ys2) \<Longrightarrow>
+   mset ys1 + mset ys2 = mset xs + mset (fst p) + mset (snd p)"
+  by (induction xs p rule: halve.induct) auto
+
+(* fun is sugar syntax for function (sequential) *)
+function (sequential) msort2 :: "'a::linorder list \<Rightarrow> 'a list" where
+  "msort2 [] = []"
+| "msort2 [x] = [x]"
+| "msort2 xs = (let (ys1, ys2) = halve xs ([], [])
+                in merge (msort2 ys1) (msort2 ys2))"
+(* finish the function definition *)
+  by pat_completeness auto
+(* Proof that msort2 is the terminated function by proving its well-foundness (aka the chain is finally end) *)
+termination
+  apply (relation "measure length")
+  apply simp_all
+  apply (auto dest: halve_length halve_length[OF sym])
+  done
+
+lemma mset_msort2: "mset (msort2 xs) = mset xs"
+  sorry
+
+lemma sorted_msort2: "sorted (msort2 xs)"
+sorry
+(*
+definition wf :: "('a \<times> 'a) set \<Rightarrow> bool" where
+  "wf r \<longleftrightarrow> (\<forall>P. (\<forall>x. (\<forall>y. (y, x) \<in> r \<longrightarrow> P y) \<longrightarrow> P x) \<longrightarrow> (\<forall>x. P x))"
+*)
