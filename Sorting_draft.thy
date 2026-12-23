@@ -1060,7 +1060,7 @@ qed
 
 interpretation Stable_ISort: Stable_Sorting insort_key
   by unfold_locales (auto simp: mset_insort_key sorted_insort_key stable_insort_key)
-
+(* Ex 1*)
 lemma T_insort1_best:
   "(\<forall>y \<in> set ys. x \<le> y) \<Longrightarrow> T_insort1 x ys = 1"
   by (induction ys) auto
@@ -1072,7 +1072,7 @@ lemma T_insort1_worst:
 lemma set_isort [simp]:
   "set (isort xs) = set xs"
   by (metis mset_isort set_mset_mset)
-(* Ex 1*)
+
 lemma T_insort_sorted:
   "sorted xs \<Longrightarrow> T_insort xs = 2 * length xs + 1"
   by (induction xs) (auto simp: T_insort1_best)
@@ -1393,19 +1393,395 @@ function (sequential) msort2 :: "'a::linorder list \<Rightarrow> 'a list" where
                 in merge (msort2 ys1) (msort2 ys2))"
 (* finish the function definition *)
   by pat_completeness auto
+
+term msort2_dom          (* prints: msort2_dom :: 'a list \<Rightarrow> bool *)
+thm msort2.psimps        (* shows each equation guarded by msort2_dom *)
+thm Wellfounded.accp.intros  (* shows the single accpI rule *)
 (* Proof that msort2 is the terminated function by proving its well-foundness (aka the chain is finally end) *)
+(*
 termination
   apply (relation "measure length")
   apply simp_all
   apply (auto dest: halve_length halve_length[OF sym])
   done
-
-lemma mset_msort2: "mset (msort2 xs) = mset xs"
-  sorry
-
-lemma sorted_msort2: "sorted (msort2 xs)"
-sorry
+*)
 (*
 definition wf :: "('a \<times> 'a) set \<Rightarrow> bool" where
   "wf r \<longleftrightarrow> (\<forall>P. (\<forall>x. (\<forall>y. (y, x) \<in> r \<longrightarrow> P y) \<longrightarrow> P x) \<longrightarrow> (\<forall>x. P x))"
 *)
+termination
+  apply (relation "measure length")
+  apply simp_all
+  (* Subgoal 1 in slow motion *)
+  apply (drule halve_length[OF sym])
+  apply (erule conjE)
+  apply simp
+  (* Subgoal 2 in slow motion *)
+  apply (drule halve_length[OF sym])
+  apply (erule conjE)
+  apply simp
+  done
+
+lemma mset_msort2: "mset (msort2 xs) = mset xs"
+proof(induction xs rule: msort2.induct)
+  case 1
+  then show ?case by simp
+next
+  case (2 x)
+  then show ?case by simp
+next
+  case (3 v vb vc)
+  let ?xs = "v # vb # vc"
+
+  (* 1. Give concrete names to the two halves returned by halve *)
+  obtain ys1 ys2 where h: "halve ?xs ([], []) = (ys1, ys2)"
+    by (cases "halve ?xs ([], [])") auto
+  (* 2. Discharge the two equality premises of "3.IH" *)
+  have ih1: "mset (msort2 ys1) = mset ys1"
+    using "3.IH"(1)[OF refl h[symmetric]] .
+  have ih2: "mset (msort2 ys2) = mset ys2"
+    using "3.IH"(2)[OF refl h[symmetric]] .
+  (* 3. Step through the equality chain *)
+  have "mset (msort2 ?xs) = mset (merge (msort2 ys1) (msort2 ys2))"
+    using h by simp
+  also have "\<dots> = mset (msort2 ys1) + mset (msort2 ys2)"
+    by simp
+  also have "\<dots> = mset ys1 + mset ys2"
+    by (simp add: ih1 ih2)
+  also have "\<dots> = mset ?xs"
+    using mset_halve[OF h] by simp
+  finally show ?case .
+qed
+
+lemma sorted_msort2: "sorted (msort2 xs)"
+proof(induction xs rule: msort2.induct)
+  case 1
+  then show ?case by simp
+next
+  case (2 x)
+  then show ?case by simp
+next
+  case (3 v vb vc)
+  let ?xs = "v # vb # vc"
+
+  (* 1. Give concrete names to the two halves returned by halve *)
+  obtain ys1 ys2 where h: "halve ?xs ([], []) = (ys1, ys2)"
+    by (cases "halve ?xs ([], [])") auto
+  thm "3.IH"(1)[OF refl]                (* shows Premise 1 gone, ?x substituted *)
+  thm "3.IH"(1)[OF refl h[symmetric]]   (* shows the final premise-free equality *)
+  (* 2. Discharge the two equality premises of "3.IH" *)
+  have ih1: "sorted (msort2 ys1)"
+    using "3.IH"(1)[OF refl h[symmetric]] .
+  have ih2: "sorted (msort2 ys2)"
+    using "3.IH"(2)[OF refl h[symmetric]] .
+
+  have "sorted( msort2 ?xs) = sorted (merge (msort2 ys1) (msort2 ys2))"
+      using h by simp
+then show ?case
+  using ih1 ih2 by simp
+qed
+
+(* Ex 2.6 *)
+
+definition msort_bu2 :: "'a::linorder list \<Rightarrow> 'a list" where
+  "msort_bu2 xs = merge_all2 (map (\<lambda>x. [x]) xs)"
+
+lemma mset_merge_adj2:
+  "mset (concat (merge_adj2 acc xss)) = mset (concat acc) + mset (concat xss)"
+proof (induction acc xss rule: merge_adj2.induct)
+  (* Case 1: xss = [] — nothing left to merge, returns acc *)
+  case (1 acc)
+  show ?case by simp
+next
+  (* Case 2: xss = [xs] — prepends xs onto acc *)
+  case (2 acc xs)
+  (* LHS: mset (concat (xs # acc)) = mset xs + mset (concat acc)
+     RHS: mset (concat acc) + mset xs
+     ac_simps swaps the two sides of + *)
+  show ?case by (simp add: ac_simps)
+next
+  (* Case 3: xss = xs # ys # zss — merges xs & ys, pushes onto acc, recurses on zss *)
+  case (3 acc xs ys zss)
+  (* What is "3.IH"? It is the exact claim for the recursive call:
+     mset (concat (merge_adj2 (merge xs ys # acc) zss)) =
+     mset (concat (merge xs ys # acc)) + mset (concat zss) *)
+  have "mset (concat (merge_adj2 acc (xs # ys # zss)))
+      = mset (concat (merge_adj2 (merge xs ys # acc) zss))"
+    by simp                                       (* 1. Unfold merge_adj2 one step *)
+  also have "\<dots> = mset (concat (merge xs ys # acc)) + mset (concat zss)"
+    using "3.IH" .                                (* 2. Apply inner IH verbatim *)
+  also have "\<dots> = (mset (merge xs ys) + mset (concat acc)) + mset (concat zss)"
+    by simp                                       (* 3. Unfold concat on # *)
+  also have "\<dots> = (mset xs + mset ys + mset (concat acc)) + mset (concat zss)"
+    by simp                     (* 4. Call Layer 1 black box *)
+  also have "\<dots> = mset (concat acc) + (mset xs + mset ys + mset (concat zss))"
+    by (simp add: ac_simps)                       (* 5. Reorder/regroup + *)
+  also have "\<dots> = mset (concat acc) + mset (concat (xs # ys # zss))"
+    by simp                                       (* 6. Fold concat back up *)
+  finally show ?case .
+qed
+
+lemma mset_merge_all2:
+  "mset (merge_all2 xss) = mset (concat xss)"
+proof (induction xss rule: merge_all2.induct)
+  case 1                 (* xss = [] *)
+  show ?case by simp
+next
+  case (2 xs)            (* xss = [xs] *)
+  show ?case by simp
+next
+  case (3 v va vb)       (* xss = v # va # vb, length at least 2 *)
+  let ?xss = "v # va # vb"
+  (* What is "3.IH"? Because merge_all2 calls itself on (merge_adj2 [] ?xss),
+     "3.IH" is literally:
+       mset (merge_all2 (merge_adj2 [] ?xss)) = mset (concat (merge_adj2 [] ?xss)) *)
+  have "mset (merge_all2 ?xss) = mset (merge_all2 (merge_adj2 [] ?xss))"
+    by simp                                       (* 1. Unfold merge_all2 one step *)
+  also have "\<dots> = mset (concat (merge_adj2 [] ?xss))"
+    using "3.IH" .                                (* 2. Apply outer IH verbatim *)
+  also have "\<dots> = mset (concat []) + mset (concat ?xss)"
+    by (simp only: mset_merge_adj2)               (* 3. Call Layer 2 black box *)
+  also have "\<dots> = mset (concat ?xss)"
+    by simp                                       (* 4. Drop empty mset (concat []) *)
+  finally show ?case .
+qed
+
+lemma concat_singletons:
+  "concat (map (\<lambda>x. [x]) xs) = xs"
+  by (induction xs) auto
+(* 1st half *)
+lemma mset_msort_bu2: "mset (msort_bu2 xs) = mset xs"
+proof -
+  have "mset (msort_bu2 xs) = mset (merge_all2 (map (\<lambda>x. [x]) xs))"
+    by (simp add: msort_bu2_def)                  (* 1. Unfold wrapper *)
+  also have "\<dots> = mset (concat (map (\<lambda>x. [x]) xs))"
+    by (simp only: mset_merge_all2)               (* 2. Call Layer 3 black box *)
+  also have "\<dots> = mset xs"
+    by (simp add: concat_singletons)              (* 3. Flatten singletons back to xs *)
+  finally show ?thesis .
+qed
+
+
+lemma sorted_merge_adj2:
+  "(\<forall>xs \<in> set (merge_adj2 acc xss). sorted xs) \<longleftrightarrow>
+   (\<forall>xs \<in> set acc. sorted xs) \<and> (\<forall>xs \<in> set xss. sorted xs)"
+proof (induction acc xss rule: merge_adj2.induct)
+  case (1 acc)
+  (* merge_adj2 acc [] = acc, and \<forall>xs \<in> set []. sorted xs reduces to True *)
+  show ?case by simp
+next
+  case (2 acc x)
+  have "(\<forall>xs \<in> set (merge_adj2 acc [x]). sorted xs)
+      \<longleftrightarrow> (\<forall>xs \<in> set (x # acc). sorted xs)"
+    by simp                                         (* 1. Unfold merge_adj2 *)
+  also have "\<dots> \<longleftrightarrow> sorted x \<and> (\<forall>xs \<in> set acc. sorted xs)"
+    by simp                                         (* 2. Unfold set (x # acc) *)
+  also have "\<dots> \<longleftrightarrow> (\<forall>xs \<in> set acc. sorted xs) \<and> (\<forall>xs \<in> set [x]. sorted xs)"
+    by auto                                         (* 3. Swap \<and> and fold set [x] *)
+  finally show ?case .
+next
+  case (3 acc x y zss)
+  have "(\<forall>xs \<in> set (merge_adj2 acc (x # y # zss)). sorted xs)
+      \<longleftrightarrow> (\<forall>xs \<in> set (merge_adj2 (merge x y # acc) zss). sorted xs)"
+    by simp                                         (* 1. Unfold merge_adj2 *)
+  also have "\<dots> \<longleftrightarrow> (\<forall>xs \<in> set (merge x y # acc). sorted xs) \<and> (\<forall>xs \<in> set zss. sorted xs)"
+    using "3.IH" .                                  (* 2. Apply IH verbatim *)
+  also have "\<dots> \<longleftrightarrow> sorted (merge x y) \<and> (\<forall>xs \<in> set acc. sorted xs) \<and> (\<forall>xs \<in> set zss. sorted xs)"
+    by simp                                         (* 3. Unfold set (merge x y # acc) *)
+  also have "\<dots> \<longleftrightarrow> (sorted x \<and> sorted y) \<and> (\<forall>xs \<in> set acc. sorted xs) \<and> (\<forall>xs \<in> set zss. sorted xs)"
+    by simp                    (* 4. Apply sorted_merge *)
+  also have "\<dots> \<longleftrightarrow> (\<forall>xs \<in> set acc. sorted xs) \<and> (sorted x \<and> sorted y \<and> (\<forall>xs \<in> set zss. sorted xs))"
+    by auto                                         (* 5. Reorder \<and> *)
+  also have "\<dots> \<longleftrightarrow> (\<forall>xs \<in> set acc. sorted xs) \<and> (\<forall>xs \<in> set (x # y # zss). sorted xs)"
+    by simp                                         (* 6. Fold set (x # y # zss) *)
+  finally show ?case .
+qed
+
+lemma sorted_merge_all2:
+  "(\<forall>xs \<in> set xss. sorted xs) \<Longrightarrow> sorted (merge_all2 xss)"
+proof (induction xss rule: merge_all2.induct)
+  case 1
+  show ?case by simp
+next
+  case (2 xs)
+  then show ?case by simp
+next
+  case (3 v va vb)
+  let ?xss = "v # va # vb"
+  (* Step 1: Use Layer 2 black box to prove every list is STILL sorted after one pass *)
+  have after_pass: "\<forall>xs \<in> set (merge_adj2 [] ?xss). sorted xs"
+    using "3.prems" by (subst sorted_merge_adj2) simp
+
+  (* Step 2: Feed after_pass into the outer IH (which expects every list after the pass to be sorted) *)
+  have "sorted (merge_all2 (merge_adj2 [] ?xss))"
+    using "3.IH"[OF after_pass] .
+
+  (* Step 3: Fold merge_all2 (merge_adj2 [] ?xss) back into merge_all2 ?xss *)
+  then show ?case by simp
+qed
+
+(* 2nd half *)
+lemma sorted_msort_bu2: "sorted (msort_bu2 xs)"
+proof -
+  have init_sorted: "\<forall>ys \<in> set (map (\<lambda>x. [x]) xs). sorted ys"
+    by simp                                       (* 1. Every singleton [x] is sorted *)
+  have "sorted (merge_all2 (map (\<lambda>x. [x]) xs))"
+    using sorted_merge_all2[OF init_sorted] .     (* 2. Call Layer 3 black box *)
+  then show ?thesis
+    by (simp add: msort_bu2_def)                  (* 3. Fold back to msort_bu2 xs *)
+qed
+
+(* Ex 2.7 *)
+
+(* Merge sort key *)
+
+fun merge_key :: "('a \<Rightarrow> 'b::linorder) \<Rightarrow> 'a list \<Rightarrow> 'a list \<Rightarrow> 'a list" where
+  "merge_key f [] ys = ys"
+| "merge_key f xs [] = xs"
+| "merge_key f (x # xs) (y # ys) =
+    (if f x \<le> f y then x # merge_key f xs (y # ys)
+                  else y # merge_key f (x # xs) ys)"
+
+fun msort_key :: "('a \<Rightarrow> 'b::linorder) \<Rightarrow> 'a list \<Rightarrow> 'a list" where
+  "msort_key f xs =
+    (let n = length xs in
+     if n \<le> 1 then xs
+     else merge_key f (msort_key f (take (n div 2) xs))
+                      (msort_key f (drop (n div 2) xs)))"
+
+declare msort_key.simps[simp del]
+
+lemma mset_merge_key:
+  "mset (merge_key f xs ys) = mset xs + mset ys"
+  by (induction f xs ys rule: merge_key.induct) auto
+
+lemma set_merge_key[simp]:
+  "set (merge_key f xs ys) = set xs \<union> set ys"
+  by (induction f xs ys rule: merge_key.induct) auto
+
+lemma sorted_merge_key:
+  "sorted (map f (merge_key f xs ys)) \<longleftrightarrow> sorted (map f xs) \<and> sorted (map f ys)"
+  by (induction f xs ys rule: merge_key.induct) auto
+
+lemma filter_merge_key:
+  "sorted (map f xs) \<Longrightarrow>
+   filter (\<lambda>z. f z = k) (merge_key f xs ys) =
+   filter (\<lambda>z. f z = k) xs @ filter (\<lambda>z. f z = k) ys"
+proof (induction f xs ys rule: merge_key.induct)
+  case (1 f ys)
+  show ?case by simp
+next
+  case (2 f v va)
+  show ?case by simp
+next
+  case (3 f x xs y ys)
+  show ?case
+  proof (cases "f x \<le> f y")
+    case True
+    (* x stays ahead of y # ys; IH handles the remaining tail *)
+    have ih: "filter (\<lambda>z. f z = k) (merge_key f xs (y # ys)) =
+              filter (\<lambda>z. f z = k) xs @ filter (\<lambda>z. f z = k) (y # ys)"
+      using "3.IH"(1) True "3.prems" by simp
+    show ?thesis using True ih by simp
+  next
+    case False
+    note not_le = False
+    have ih: "filter (\<lambda>z. f z = k) (merge_key f (x # xs) ys) =
+              filter (\<lambda>z. f z = k) (x # xs) @ filter (\<lambda>z. f z = k) ys"
+      using "3.IH"(2) not_le "3.prems" by simp
+    show ?thesis
+    proof (cases "f y = k")
+      case True
+      (* Since f y = k < f x and x # xs is sorted, NO element of x # xs has key k *)
+      have "filter (\<lambda>z. f z = k) (x # xs) = []"
+        using not_le True "3.prems" by (auto simp: filter_empty_conv)
+      then show ?thesis using not_le True ih by simp
+    next
+      case False
+      then show ?thesis using not_le ih by simp
+    qed
+  qed
+qed
+
+lemma mset_msort_key: "mset (msort_key f xs) = mset xs"
+proof (induction f xs rule: msort_key.induct)
+  case (1 f xs)
+  let ?n = "length xs"
+  show ?case
+  proof (cases "?n \<le> 1")
+    case True
+    then show ?thesis by (subst msort_key.simps) simp
+  next
+    case False
+    print_facts
+    have "mset (msort_key f xs) =
+          mset (merge_key f (msort_key f (take (?n div 2) xs))
+                            (msort_key f (drop (?n div 2) xs)))"
+      using False by (subst msort_key.simps)(simp add: Let_def)
+    also have "\<dots> = mset (msort_key f (take (?n div 2) xs)) +
+                    mset (msort_key f (drop (?n div 2) xs))"
+      by (simp add: mset_merge_key)
+    also have "\<dots> = mset (take (?n div 2) xs) + mset (drop (?n div 2) xs)"
+      using "1.IH"(1)[OF refl False] "1.IH"(2)[OF refl False] by simp
+    also have "\<dots> = mset (take (?n div 2) xs @ drop (?n div 2) xs)"
+      by (simp only: mset_append)
+    also have "\<dots> = mset xs"
+      by simp
+    finally show ?thesis .
+  qed
+qed
+
+lemma sorted_msort_key: "sorted (map f (msort_key f xs))"
+proof (induction f xs rule: msort_key.induct)
+  case (1 f xs)
+  let ?n = "length xs"
+  show ?case
+  proof (cases "?n \<le> 1")
+    case True
+    then show ?thesis
+      by (subst msort_key.simps) (cases xs, simp_all)
+  next
+    case False
+    have "sorted (map f (msort_key f xs)) \<longleftrightarrow>
+          sorted (map f (merge_key f (msort_key f (take (?n div 2) xs))
+                                    (msort_key f (drop (?n div 2) xs))))"
+      using False by (subst msort_key.simps) (simp add: Let_def)
+    also have "\<dots> \<longleftrightarrow> (sorted (map f (msort_key f (take (?n div 2) xs))) \<and>
+                       sorted (map f (msort_key f (drop (?n div 2) xs))))"
+      by (simp add: sorted_merge_key)
+    finally show ?thesis
+      using "1.IH"(1)[OF refl False] "1.IH"(2)[OF refl False] by simp
+  qed
+qed
+
+lemma stable_msort_key:
+  "filter (\<lambda>y. f y = k) (msort_key f xs) = filter (\<lambda>y. f y = k) xs"
+proof (induction f xs rule: msort_key.induct)
+  case (1 f xs)
+  let ?n = "length xs"
+  let ?ls = "take (?n div 2) xs"
+  let ?rs = "drop (?n div 2) xs"
+  show ?case
+  proof (cases "?n \<le> 1")
+    case True
+    then show ?thesis by (subst msort_key.simps) simp
+  next
+    case False
+    have "filter (\<lambda>y. f y = k) (msort_key f xs) =
+          filter (\<lambda>y. f y = k) (merge_key f (msort_key f ?ls) (msort_key f ?rs))"
+      using False by (subst msort_key.simps) (simp add: Let_def)
+    also have "\<dots> = filter (\<lambda>y. f y = k) (msort_key f ?ls) @
+                    filter (\<lambda>y. f y = k) (msort_key f ?rs)"
+      by (simp add: filter_merge_key sorted_msort_key)
+    also have "\<dots> = filter (\<lambda>y. f y = k) ?ls @ filter (\<lambda>y. f y = k) ?rs"
+      using "1.IH"(1)[OF refl False] "1.IH"(2)[OF refl False] by simp
+    also have "\<dots> = filter (\<lambda>y. f y = k) (?ls @ ?rs)"
+      by (simp flip: filter_append)
+    also have "\<dots> = filter (\<lambda>y. f y = k) xs"
+      by simp
+    finally show ?thesis .
+  qed
+qed
+
+interpretation Stable_MSort: Stable_Sorting msort_key
+  by unfold_locales (auto simp: mset_msort_key sorted_msort_key stable_msort_key)

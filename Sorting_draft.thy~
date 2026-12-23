@@ -1211,21 +1211,324 @@ lemma T_filter_1 [simp]:
   by (induction xs) (auto simp: T_filter_simps)
 
 (* Use this to show the type that Isabelle infer *)
+(* This is really useful to debug some lemmas which error caused by wrong infer type" *)
 declare [[show_sorts]]
+(* All 3 options cannot compiled due to wrong type infer by Isabelle *)
 
-(* Option 3 — works on both 'a::order and 'a::linorder *)
+(* Option 1
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. x  \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (simp add: filter_empty_conv not_less)
+*)
+(* Option 2
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. x \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs) (auto dest: leD)
+*)
+
+(* Option 3
 lemma filter_less_empty:
   "(\<forall>y\<in>set xs. x \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
   by (induction xs; auto; order)
+*)
 
+(* All 3 options work because of the explicit type declaration *)
+
+(* Option 1 — now works immediately *)
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. (x::'a::linorder) \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (simp add: filter_empty_conv not_less)
+
+(* Option 2 — works on both 'a::order and 'a::linorder
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. (x::'a::order) \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs) (auto dest: leD)
+*)
+(* Option 3 — works on both 'a::order and 'a::linorder
+lemma filter_less_empty:
+  "(\<forall>y\<in>set xs. (x::'a::order) \<le> y) \<Longrightarrow> filter (\<lambda>y. y < x) xs = []"
+  by (induction xs; auto; order)
+*)
 lemma filter_ge_all:
   "(\<forall>y\<in>set xs. x \<le> y) \<Longrightarrow> filter (\<lambda>y. y \<ge> x) xs = xs"
   by (induction xs) auto
 
+lemma T_filter_const:
+  "T_filter (\<lambda>_. (c::nat)) xs = (c + 1) * length xs + 1"
+  by (induction xs) (simp_all add: T_filter_simps algebra_simps)
+
+(*
+  Derivation of a = 2, b = 2, c = 1 for T_quicksort on sorted lists
+  ------------------------------------------------------------------
+  Let f(n) = T_quicksort xs for a sorted list xs of length n.
+
+  1. Closed form of T_filter:
+       T_filter (\<lambda>_. 1) xs = 2 * n + 1
+
+  2. Recurrence on a sorted list (x # xs) with |xs| = n:
+     Since x \<le> y for every y \<in> set xs:
+       - filter (\<lambda>y. y < x) xs = []   (costs T_quicksort [] = 1)
+       - filter (\<lambda>y. y \<ge> x) xs = xs  (costs f(n))
+     Plugging into T_quicksort:
+       f(0)     = 1
+       f(n + 1) = 1 + f(n) + 2 * (2 * n + 1) + 1
+                = f(n) + 4 * n + 4
+
+  3. Solve f(n) = a * n^2 + b * n + c via finite differences:
+       f(n + 1) - f(n) = a * (2 * n + 1) + b
+                       = (2 * a) * n + (a + b)
+     Matching coefficients with 4 * n + 4:
+       2 * a = 4   ==>   a = 2
+       a + b = 4   ==>   b = 2
+     From the base case f(0) = 1:
+       c = 1
+
+  4. Sanity check on small lengths:
+       n = 0: f(0) = 1             = 2*0^2 + 2*0 + 1
+       n = 1: f(1) = 1 + 4  = 5    = 2*1^2 + 2*1 + 1
+       n = 2: f(2) = 5 + 8  = 13   = 2*2^2 + 2*2 + 1
+       n = 3: f(3) = 13 + 12 = 25  = 2*3^2 + 2*3 + 1
+
+  Result: T_quicksort xs = 2 * (length xs)\<^sup>2 + 2 * length xs + 1
+*)
+declare[[show_sorts=false]]
 (* Part 1: Exact quadratic time on sorted lists *)
 lemma T_quicksort_sorted:
-  "sorted xs \<Longrightarrow> T_quicksort xs = a * (length xs)\<^sup>2 + b * length xs + c"
+  "sorted xs \<Longrightarrow> T_quicksort xs = 2 * (length xs)\<^sup>2 + 2 * length xs + 1"
+proof(induction xs)
+  case Nil
+  then show ?case by simp
+next
+  case (Cons a xs)
+
+  from Cons.prems have s_xs: "sorted xs" and le_all: "\<forall>y\<in>set xs. a \<le> y"
+    by (simp_all add: sorted_Cons)
+
+  let ?n = "length xs"
+  have "T_quicksort (a # xs) =
+        T_quicksort (filter (\<lambda>y. y < a) xs) +
+        T_quicksort (filter (\<lambda>y. y \<ge> a) xs) +
+        2 * T_filter (\<lambda>_. 1) xs + 1"
+    by simp
+  also have "\<dots> = 1 + T_quicksort xs + 2 * (2 * ?n + 1) + 1"
+    using le_all
+    by (simp add: filter_less_empty filter_ge_all T_filter_const)
+  also have "\<dots> = 1 + 2 * ?n\<^sup>2 + 2 * ?n + 1 + 4 * ?n + 2 + 1"
+    using Cons.IH[OF s_xs] by simp
+  also have "\<dots> = 2 * (?n + 1)\<^sup>2 + 2 * (?n + 1) + 1"
+    by (simp add: power2_eq_square algebra_simps)
+  finally show ?case by simp
+qed
 
 (* Part 2: Same quadratic expression is a worst-case upper bound for ALL lists *)
+lemma length_partition:
+  "length (filter (\<lambda>y. y < (x::'a::linorder)) xs) +
+   length (filter (\<lambda> y. y \<ge> x) xs) = length xs"
+  by (induction xs) (auto simp: not_less)
+
 lemma T_quicksort_ub:
-  "T_quicksort xs \<le> a * (length xs)\<^sup>2 + b * length xs + c"
+  "T_quicksort xs \<le> 2 * (length xs)\<^sup>2 + 2 * length xs + 1"
+proof(induction xs rule: T_quicksort.induct)
+  case 1
+  then show ?case by auto
+next
+  case (2 x xs)
+    let ?ls = "filter (\<lambda>y. y < x) xs"
+  let ?rs = "filter (\<lambda>y. y \<ge> x) xs"
+  let ?l  = "length ?ls"
+  let ?r  = "length ?rs"
+  let ?n  = "length xs"
+
+
+  have len: "?l + ?r = ?n"
+    by (rule length_partition)
+
+  have sq_split: "?l\<^sup>2 + ?r\<^sup>2 \<le> ?n\<^sup>2"
+    by (simp add: len[symmetric] power2_sum)
+
+  have sq_suc: "(?n + 1)\<^sup>2 = ?n\<^sup>2 + 2 * ?n + 1"
+    using power2_sum[of ?n 1] by simp
+
+  have "T_quicksort (x # xs) =
+        T_quicksort ?ls + T_quicksort ?rs + 2 * (2 * ?n + 1) + 1"
+    by (simp add: T_filter_const)
+  also have "\<dots> \<le> (2 * ?l\<^sup>2 + 2 * ?l + 1) + (2 * ?r\<^sup>2 + 2 * ?r + 1)
+                 + 2 * (2 * ?n + 1) + 1"
+    using "2.IH" by linarith
+  also have "\<dots> = 2 * (?l\<^sup>2 + ?r\<^sup>2) + 2 * (?l + ?r) + 4 * ?n + 5"
+    by (simp add: algebra_simps)
+  also have "\<dots> \<le> 2 * ?n\<^sup>2 + 2 * ?n + 4 * ?n + 5"
+    using len sq_split by simp
+  also have "\<dots> = 2 * (?n + 1)\<^sup>2 + 2 * (?n + 1) + 1"
+    by (simp add: power2_eq_square algebra_simps)
+  finally show ?case by simp
+qed
+
+(* Ex 2.5 *)
+
+fun halve :: "'a list \<Rightarrow> 'a list \<times> 'a list \<Rightarrow> 'a list \<times> 'a list" where
+  "halve [] (ys, zs) = (ys, zs)"
+| "halve [x] (ys, zs) = (x # ys, zs)"
+| "halve (x # y # xs) (ys, zs) = halve xs (x # ys, y # zs)"
+
+value "halve [2, 3, 4::nat] ([0], [1])"
+(* Output: "([4, 2, 0], [3, 1])" *)
+
+lemma halve_length:
+  "halve xs p = (ys1, ys2) \<Longrightarrow>
+   length ys1 \<le> length xs + length (fst p) \<and>
+   length ys2 \<le> length xs + length (snd p)"
+  by (induction xs p rule: halve.induct) auto
+
+lemma mset_halve:
+  "halve xs p = (ys1, ys2) \<Longrightarrow>
+   mset ys1 + mset ys2 = mset xs + mset (fst p) + mset (snd p)"
+  by (induction xs p rule: halve.induct) auto
+
+(* fun is sugar syntax for function (sequential) *)
+function (sequential) msort2 :: "'a::linorder list \<Rightarrow> 'a list" where
+  "msort2 [] = []"
+| "msort2 [x] = [x]"
+| "msort2 xs = (let (ys1, ys2) = halve xs ([], [])
+                in merge (msort2 ys1) (msort2 ys2))"
+(* finish the function definition *)
+  by pat_completeness auto
+
+term msort2_dom          (* prints: msort2_dom :: 'a list \<Rightarrow> bool *)
+thm msort2.psimps        (* shows each equation guarded by msort2_dom *)
+thm Wellfounded.accp.intros  (* shows the single accpI rule *)
+(* Proof that msort2 is the terminated function by proving its well-foundness (aka the chain is finally end) *)
+(*
+termination
+  apply (relation "measure length")
+  apply simp_all
+  apply (auto dest: halve_length halve_length[OF sym])
+  done
+*)
+(*
+definition wf :: "('a \<times> 'a) set \<Rightarrow> bool" where
+  "wf r \<longleftrightarrow> (\<forall>P. (\<forall>x. (\<forall>y. (y, x) \<in> r \<longrightarrow> P y) \<longrightarrow> P x) \<longrightarrow> (\<forall>x. P x))"
+*)
+termination
+  apply (relation "measure length")
+  apply simp_all
+  (* Subgoal 1 in slow motion *)
+  apply (drule halve_length[OF sym])
+  apply (erule conjE)
+  apply simp
+  (* Subgoal 2 in slow motion *)
+  apply (drule halve_length[OF sym])
+  apply (erule conjE)
+  apply simp
+  done
+
+lemma mset_msort2: "mset (msort2 xs) = mset xs"
+proof(induction xs rule: msort2.induct)
+  case 1
+  then show ?case by simp
+next
+  case (2 x)
+  then show ?case by simp
+next
+  case (3 v vb vc)
+  let ?xs = "v # vb # vc"
+
+  (* 1. Give concrete names to the two halves returned by halve *)
+  obtain ys1 ys2 where h: "halve ?xs ([], []) = (ys1, ys2)"
+    by (cases "halve ?xs ([], [])") auto
+  (* 2. Discharge the two equality premises of "3.IH" *)
+  have ih1: "mset (msort2 ys1) = mset ys1"
+    using "3.IH"(1)[OF refl h[symmetric]] .
+  have ih2: "mset (msort2 ys2) = mset ys2"
+    using "3.IH"(2)[OF refl h[symmetric]] .
+  (* 3. Step through the equality chain *)
+  have "mset (msort2 ?xs) = mset (merge (msort2 ys1) (msort2 ys2))"
+    using h by simp
+  also have "\<dots> = mset (msort2 ys1) + mset (msort2 ys2)"
+    by simp
+  also have "\<dots> = mset ys1 + mset ys2"
+    by (simp add: ih1 ih2)
+  also have "\<dots> = mset ?xs"
+    using mset_halve[OF h] by simp
+  finally show ?case .
+qed
+
+lemma sorted_msort2: "sorted (msort2 xs)"
+proof(induction xs rule: msort2.induct)
+  case 1
+  then show ?case by simp
+next
+  case (2 x)
+  then show ?case by simp
+next
+  case (3 v vb vc)
+  let ?xs = "v # vb # vc"
+
+  (* 1. Give concrete names to the two halves returned by halve *)
+  obtain ys1 ys2 where h: "halve ?xs ([], []) = (ys1, ys2)"
+    by (cases "halve ?xs ([], [])") auto
+  thm "3.IH"(1)[OF refl]                (* shows Premise 1 gone, ?x substituted *)
+  thm "3.IH"(1)[OF refl h[symmetric]]   (* shows the final premise-free equality *)
+  (* 2. Discharge the two equality premises of "3.IH" *)
+  have ih1: "sorted (msort2 ys1)"
+    using "3.IH"(1)[OF refl h[symmetric]] .
+  have ih2: "sorted (msort2 ys2)"
+    using "3.IH"(2)[OF refl h[symmetric]] .
+
+  have "sorted( msort2 ?xs) = sorted (merge (msort2 ys1) (msort2 ys2))"
+      using h by simp
+then show ?case
+  using ih1 ih2 by simp
+qed
+
+(* Ex 2.6 *)
+
+definition msort_bu2 :: "'a::linorder list \<Rightarrow> 'a list" where
+  "msort_bu2 xs = merge_all2 (map (\<lambda>x. [x]) xs)"
+
+lemma mset_merge_adj2:
+  "mset (concat (merge_adj2 acc xss)) = mset (concat acc) + mset (concat xss)"
+proof (induction acc xss rule: merge_adj2.induct)
+  (* Case 1: xss = [] — nothing left to merge, returns acc *)
+  case (1 acc)
+  show ?case by simp
+next
+  (* Case 2: xss = [xs] — prepends xs onto acc *)
+  case (2 acc xs)
+  (* LHS: mset (concat (xs # acc)) = mset xs + mset (concat acc)
+     RHS: mset (concat acc) + mset xs
+     ac_simps swaps the two sides of + *)
+  show ?case by (simp add: ac_simps)
+next
+  (* Case 3: xss = xs # ys # zss — merges xs & ys, pushes onto acc, recurses on zss *)
+  case (3 acc xs ys zss)
+  (* What is "3.IH"? It is the exact claim for the recursive call:
+     mset (concat (merge_adj2 (merge xs ys # acc) zss)) =
+     mset (concat (merge xs ys # acc)) + mset (concat zss) *)
+  have "mset (concat (merge_adj2 acc (xs # ys # zss)))
+      = mset (concat (merge_adj2 (merge xs ys # acc) zss))"
+    by simp                                       (* 1. Unfold merge_adj2 one step *)
+  also have "\<dots> = mset (concat (merge xs ys # acc)) + mset (concat zss)"
+    using "3.IH" .                                (* 2. Apply inner IH verbatim *)
+  also have "\<dots> = (mset (merge xs ys) + mset (concat acc)) + mset (concat zss)"
+    by simp                                       (* 3. Unfold concat on # *)
+  also have "\<dots> = (mset xs + mset ys + mset (concat acc)) + mset (concat zss)"
+    by (simp add: mset_merge)                     (* 4. Call Layer 1 black box *)
+  also have "\<dots> = mset (concat acc) + (mset xs + mset ys + mset (concat zss))"
+    by (simp add: ac_simps)                       (* 5. Reorder/regroup + *)
+  also have "\<dots> = mset (concat acc) + mset (concat (xs # ys # zss))"
+    by simp                                       (* 6. Fold concat back up *)
+  finally show ?case .
+qed
+
+lemma mset_merge_all2:
+  "mset (merge_all2 xss) = mset (concat xss)"
+  by (induction xss rule: merge_all2.induct)
+     (auto simp: mset_merge_adj2  ac_simps)
+
+lemma concat_singletons:
+  "concat (map (\<lambda>x. [x]) xs) = xs"
+  by (induction xs) auto
+
+lemma mset_msort_bu2: "mset (msort_bu2 xs) = mset xs"
+  by (simp add: msort_bu2_def mset_merge_all2 concat_singletons)
